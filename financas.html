@@ -293,6 +293,24 @@
   </div>
 </div>
 
+<!-- META MODAL -->
+<div id="meta-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:2000;align-items:center;justify-content:center;padding:20px">
+  <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:28px;width:100%;max-width:420px">
+    <div style="font-size:16px;font-weight:700;margin-bottom:20px">🎯 Nova / Editar Meta</div>
+    <input type="hidden" id="mm-tipo"><input type="hidden" id="mm-idx">
+    <div style="display:grid;grid-template-columns:80px 1fr;gap:10px;margin-bottom:12px">
+      <div class="form-group"><label>Emoji</label><input id="mm-emoji" type="text" placeholder="⭐" style="text-align:center;font-size:20px"></div>
+      <div class="form-group"><label>Título</label><input id="mm-title" type="text" placeholder="Ex: Viagem dos Sonhos"></div>
+    </div>
+    <div class="form-group" style="margin-bottom:12px"><label>Descrição curta</label><input id="mm-sub" type="text" placeholder="Ex: Uma viagem planejada com calma"></div>
+    <div class="form-group" style="margin-bottom:20px"><label>Valor da Meta (R$)</label><input id="mm-val" type="number" placeholder="5000" min="1" step="1"></div>
+    <div style="display:flex;gap:10px">
+      <button class="btn btn-primary" onclick="saveMetaModal()" style="flex:1">Salvar</button>
+      <button class="btn btn-ghost" onclick="closeMetaModal()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <!-- FIREBASE SDK -->
@@ -393,6 +411,9 @@ async function connectToFirebase(){
       renderMetas();
     }
   });
+
+  // Listen to metas
+  listenMetas();
 }
 
 window.doLogout = function(){
@@ -403,7 +424,14 @@ window.doLogout = function(){
 };
 
 // ═══ MONTHS ═══
-function getMonths(){const m=[];let d=new Date(2026,4,1);const e=new Date(2027,11,1);while(d<=e){m.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);d.setMonth(d.getMonth()+1);}return m;}
+function getMonths(){
+  const m=[], now=new Date();
+  const start=new Date(Math.min(+new Date(2026,4,1), +new Date(now.getFullYear(),now.getMonth(),1)));
+  const end=new Date(now.getFullYear(),now.getMonth()+36,1);
+  let d=new Date(start);
+  while(d<=end){m.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);d.setMonth(d.getMonth()+1);}
+  return m;
+}
 const MONTHS=getMonths();
 const mLbl=ym=>{const[y,m]=ym.split('-');return['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][+m-1]+'/'+y.slice(2);};
 const curMonth=()=>{const n=new Date();return`${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}`;};
@@ -531,15 +559,91 @@ window.renderDiary = function(){
 };
 
 // ═══ METAS ═══
-const MR=[{v:1000,e:'🌱',t:'Primeira Milha',s:'O começo de tudo!'},{v:3000,e:'🛡️',t:'Pequeno Escudo',s:'1 mês de emergência coberto'},{v:5000,e:'⭐',t:'5 Mil na Conta',s:'Segurança crescendo!'},{v:9000,e:'🏆',t:'Reserva Completa',s:'3 meses — missão cumprida!'},{v:15000,e:'🚀',t:'15 Mil',s:'Base financeira sólida'},{v:25000,e:'💎',t:'25 Mil — Elite',s:'Uma conquista que muda tudo!'}];
-const MS=[{v:500,e:'🎬',t:'Lazer & Passeios',s:'R$ 500 para experiências'},{v:2000,e:'🛋️',t:'Móvel / Eletro',s:'Comprar algo para o lar'},{v:5000,e:'✈️',t:'Viagem dos Sonhos',s:'Planejada com calma'},{v:10000,e:'👶',t:'Fundo do Bebê',s:'Enxoval + primeiros meses'},{v:20000,e:'🏡',t:'Melhorias na Casa',s:'Reforma ou decoração'},{v:50000,e:'🌟',t:'Grande Conquista',s:'Um sonho grandioso!'}];
-const metaColors=['#3ecf8e','#f5a623','#7c9fff','#c084fc','#fb923c','#f472b6'];
+const metaColors=['#3ecf8e','#f5a623','#7c9fff','#c084fc','#fb923c','#f472b6','#e96b6b','#a78bfa'];
+let metasReserva=[], metasSonhos=[], metasListener=null;
+
+const DEFAULT_MR=[{v:1000,e:'🌱',t:'Primeira Milha',s:'O começo de tudo!'},{v:3000,e:'🛡️',t:'Pequeno Escudo',s:'1 mês de emergência coberto'},{v:5000,e:'⭐',t:'5 Mil na Conta',s:'Segurança crescendo!'},{v:9000,e:'🏆',t:'Reserva Completa',s:'3 meses — missão cumprida!'},{v:15000,e:'🚀',t:'15 Mil',s:'Base financeira sólida'},{v:25000,e:'💎',t:'25 Mil — Elite',s:'Uma conquista que muda tudo!'}];
+const DEFAULT_MS=[{v:500,e:'🎬',t:'Lazer & Passeios',s:'R$ 500 para experiências'},{v:2000,e:'🛋️',t:'Móvel / Eletro',s:'Comprar algo para o lar'},{v:5000,e:'✈️',t:'Viagem dos Sonhos',s:'Planejada com calma'},{v:10000,e:'👶',t:'Fundo do Bebê',s:'Enxoval + primeiros meses'},{v:20000,e:'🏡',t:'Melhorias na Casa',s:'Reforma ou decoração'},{v:50000,e:'🌟',t:'Grande Conquista',s:'Um sonho grandioso!'}];
+
+function listenMetas(){
+  if(metasListener) metasListener();
+  metasListener=onValue(ref(db,`familias/${familyCode}/metas`),snap=>{
+    const d=snap.val();
+    if(d){metasReserva=d.reserva||DEFAULT_MR; metasSonhos=d.sonhos||DEFAULT_MS;}
+    else{metasReserva=[...DEFAULT_MR]; metasSonhos=[...DEFAULT_MS];}
+    renderMetas();
+  });
+}
 
 window.renderMetas = function(){
   const cur=parseFloat(document.getElementById('reserve-val')?.value)||0;
-  const mkGrid=(id,list)=>{ document.getElementById(id).innerHTML=list.map((m,i)=>{const pct=Math.min(100,Math.round(cur/m.v*100));const c=metaColors[i%metaColors.length];return`<div class="meta-card ${cur>=m.v?'achieved':''}"><div class="meta-emoji">${m.e}</div><div class="meta-title">${m.t}</div><div class="meta-sub">${m.s}</div><div class="meta-bar-bg"><div class="meta-bar" style="width:${pct}%;background:linear-gradient(90deg,${c},${c}88)"></div></div><div class="meta-row"><span style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;color:var(--accent)">${fmt(cur)}</span><span style="font-size:11px;font-weight:700;color:var(--text2)">${pct}%</span><span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text3)">meta:${fmt(m.v)}</span></div></div>`;}).join(''); };
-  mkGrid('metas-grid',MR); mkGrid('metas-sonhos',MS);
+  const mkGrid=(id,list,tipo)=>{
+    const addBtn=`<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button class="btn btn-ghost" style="font-size:12px" onclick="openMetaModal('${tipo}')">+ Nova Meta</button></div>`;
+    if(!list.length){document.getElementById(id).innerHTML=addBtn+'<div class="empty"><div class="empty-icon">🎯</div>Nenhuma meta ainda</div>';return;}
+    document.getElementById(id).innerHTML=addBtn+list.map((m,i)=>{
+      const pct=Math.min(100,Math.round(cur/m.v*100));const c=metaColors[i%metaColors.length];
+      return`<div class="meta-card ${cur>=m.v?'achieved':''}">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between">
+          <div class="meta-emoji">${m.e}</div>
+          <div style="display:flex;gap:6px">
+            <button onclick="editMeta('${tipo}',${i})" style="background:none;border:none;cursor:pointer;font-size:14px;color:var(--text3)" title="Editar">✏️</button>
+            <button onclick="deleteMeta('${tipo}',${i})" style="background:none;border:none;cursor:pointer;font-size:14px;color:var(--text3)" title="Remover">🗑️</button>
+          </div>
+        </div>
+        <div class="meta-title">${m.t}</div>
+        <div class="meta-sub">${m.s}</div>
+        <div class="meta-bar-bg"><div class="meta-bar" style="width:${pct}%;background:linear-gradient(90deg,${c},${c}88)"></div></div>
+        <div class="meta-row">
+          <span style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;color:var(--accent)">${fmt(cur)}</span>
+          <span style="font-size:11px;font-weight:700;color:var(--text2)">${pct}%</span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--text3)">meta:${fmt(m.v)}</span>
+        </div>
+      </div>`;
+    }).join('');
+  };
+  mkGrid('metas-grid',metasReserva,'reserva');
+  mkGrid('metas-sonhos',metasSonhos,'sonhos');
 };
+
+// Meta modal
+window.openMetaModal=function(tipo,idx){
+  const isEdit=idx!==undefined;
+  const list=tipo==='reserva'?metasReserva:metasSonhos;
+  const m=isEdit?list[idx]:{e:'⭐',t:'',s:'',v:0};
+  document.getElementById('meta-modal').style.display='flex';
+  document.getElementById('mm-tipo').value=tipo;
+  document.getElementById('mm-idx').value=isEdit?idx:'';
+  document.getElementById('mm-emoji').value=m.e;
+  document.getElementById('mm-title').value=m.t;
+  document.getElementById('mm-sub').value=m.s;
+  document.getElementById('mm-val').value=m.v;
+};
+window.closeMetaModal=function(){document.getElementById('meta-modal').style.display='none';};
+window.editMeta=function(tipo,idx){openMetaModal(tipo,idx);};
+window.deleteMeta=async function(tipo,idx){
+  if(!confirm('Remover esta meta?'))return;
+  if(tipo==='reserva')metasReserva.splice(idx,1);
+  else metasSonhos.splice(idx,1);
+  await saveMetas();
+};
+window.saveMetaModal=async function(){
+  const tipo=document.getElementById('mm-tipo').value;
+  const idx=document.getElementById('mm-idx').value;
+  const m={e:document.getElementById('mm-emoji').value||'⭐',t:document.getElementById('mm-title').value.trim(),s:document.getElementById('mm-sub').value.trim(),v:parseFloat(document.getElementById('mm-val').value)||0};
+  if(!m.t||!m.v){toast('Preencha título e valor!','error');return;}
+  const list=tipo==='reserva'?metasReserva:metasSonhos;
+  if(idx!=='')list[parseInt(idx)]=m; else list.push(m);
+  list.sort((a,b)=>a.v-b.v);
+  await saveMetas();
+  closeMetaModal();
+  toast('Meta salva! 🎯','success');
+};
+async function saveMetas(){
+  setSyncStatus('syncing');
+  await set(ref(db,`familias/${familyCode}/metas`),{reserva:metasReserva,sonhos:metasSonhos});
+  setSyncStatus('online');
+  renderMetas();
+}
 
 // ═══ REPORT ═══
 window.renderReport = function(){
